@@ -74,7 +74,9 @@ func New(ctx context.Context, c Config) (*Registry, error) {
 		return nil, err
 	}
 	c.Namespace = strings.TrimSuffix(c.Namespace, "/")
-	if !strings.HasPrefix(c.Namespace, "/") || len(c.Namespace) < 2 || len(c.Namespace) > 256 || len(c.Endpoints) < 1 || len(c.Endpoints) > 8 {
+	if !strings.HasPrefix(c.Namespace, "/") ||
+		len(c.Namespace) < 2 || len(c.Namespace) > 256 ||
+		len(c.Endpoints) < 1 || len(c.Endpoints) > 8 {
 		return nil, errors.New("discovery: explicit bounded namespace and endpoints required")
 	}
 	for _, part := range strings.Split(c.Namespace[1:], "/") {
@@ -102,21 +104,48 @@ func New(ctx context.Context, c Config) (*Registry, error) {
 	if c.MaxEndpoints == 0 {
 		c.MaxEndpoints = 128
 	}
-	if c.RequestTimeout <= 0 || c.FreshnessTTL < 60*time.Millisecond || c.MaxRegistrations < 1 || c.MaxRegistrations > 4096 || c.MaxResolvers < 1 || c.MaxResolvers > 4096 || c.MaxEndpoints < 1 || c.MaxEndpoints > 4096 {
+	if c.RequestTimeout <= 0 ||
+		c.FreshnessTTL < 60*time.Millisecond ||
+		c.MaxRegistrations < 1 || c.MaxRegistrations > 4096 ||
+		c.MaxResolvers < 1 || c.MaxResolvers > 4096 ||
+		c.MaxEndpoints < 1 || c.MaxEndpoints > 4096 {
 		return nil, errors.New("discovery: invalid resource bounds")
 	}
 	owner, cancel := context.WithCancel(ctx)
-	client, err := clientv3.New(clientv3.Config{Endpoints: append([]string(nil), c.Endpoints...), TLS: c.TLS, Username: c.Username, Password: c.Password, DialTimeout: c.RequestTimeout, Context: owner, MaxCallRecvMsgSize: 4 << 20, MaxCallSendMsgSize: 1 << 20})
+	client, err := clientv3.New(clientv3.Config{
+		Endpoints:          append([]string(nil), c.Endpoints...),
+		TLS:                c.TLS,
+		Username:           c.Username,
+		Password:           c.Password,
+		DialTimeout:        c.RequestTimeout,
+		Context:            owner,
+		MaxCallRecvMsgSize: 4 << 20,
+		MaxCallSendMsgSize: 1 << 20,
+	})
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	return &Registry{cfg: c, client: client, ctx: owner, cancel: cancel, publishers: make(map[*Publisher]struct{}), registrations: make(map[*Registration]struct{}), resolvers: make(map[*Resolver]struct{}), done: make(chan struct{})}, nil
+	return &Registry{
+		cfg:           c,
+		client:        client,
+		ctx:           owner,
+		cancel:        cancel,
+		publishers:    make(map[*Publisher]struct{}),
+		registrations: make(map[*Registration]struct{}),
+		resolvers:     make(map[*Resolver]struct{}),
+		done:          make(chan struct{}),
+	}, nil
 }
 func (r *Registry) Stats() Stats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Stats{Registrations: len(r.registrations), Resolvers: len(r.resolvers), Closed: r.closed || r.ctx.Err() != nil, CleanupFailures: r.cleanupFailures}
+	return Stats{
+		Registrations:   len(r.registrations),
+		Resolvers:       len(r.resolvers),
+		Closed:          r.closed || r.ctx.Err() != nil,
+		CleanupFailures: r.cleanupFailures,
+	}
 }
 func (r *Registry) operation(ctx context.Context) (context.Context, func()) {
 	budget, cancel := context.WithTimeout(ctx, r.cfg.RequestTimeout)

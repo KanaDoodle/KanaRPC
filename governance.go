@@ -113,7 +113,13 @@ func normalizeGovernance(input *GovernanceConfig, inflight int) (*GovernanceConf
 	if c.QueuePolicy == "" {
 		c.QueuePolicy = MethodFair
 	}
-	if c.MaxExecuting < 1 || c.MaxExecuting > inflight || c.QueueCapacity < 0 || c.QueueCapacity > inflight || c.QueueTimeout <= 0 || c.SampleWindow < 4 || c.SampleWindow > 256 || c.FeedbackTTL < 50*time.Millisecond || c.FeedbackTTL > 5*time.Second || (c.QueuePolicy != FIFO && c.QueuePolicy != MethodFair) || len(c.Methods) > 1024 {
+	if c.MaxExecuting < 1 || c.MaxExecuting > inflight ||
+		c.QueueCapacity < 0 || c.QueueCapacity > inflight ||
+		c.QueueTimeout <= 0 ||
+		c.SampleWindow < 4 || c.SampleWindow > 256 ||
+		c.FeedbackTTL < 50*time.Millisecond || c.FeedbackTTL > 5*time.Second ||
+		(c.QueuePolicy != FIFO && c.QueuePolicy != MethodFair) ||
+		len(c.Methods) > 1024 {
 		return nil, errors.New("kanarpc: invalid governance bounds")
 	}
 	seen := map[string]bool{}
@@ -137,7 +143,9 @@ func normalizeGovernance(input *GovernanceConfig, inflight int) (*GovernanceConf
 		if p.Target == 0 {
 			p.Target = 20 * time.Millisecond
 		}
-		if p.Weight < 1 || p.Weight > 16 || p.Min < 1 || p.Min > p.Initial || p.Initial > p.Max || p.Max > c.MaxExecuting || p.Target <= 0 {
+		if p.Weight < 1 || p.Weight > 16 ||
+			p.Min < 1 || p.Min > p.Initial || p.Initial > p.Max || p.Max > c.MaxExecuting ||
+			p.Target <= 0 {
 			return nil, errors.New("kanarpc: invalid method policy")
 		}
 		if p.FallbackLimit == 0 {
@@ -167,7 +175,14 @@ func newGovernor(c *GovernanceConfig) (*governor, error) {
 	return &governor{cfg: *c, epoch: hex.EncodeToString(epoch[:]), methods: make(map[string]*methodControl)}, nil
 }
 func (g *governor) add(path string) {
-	p := MethodPolicy{Method: path, Weight: 1, Min: 1, Initial: g.cfg.MaxExecuting, Max: g.cfg.MaxExecuting, Target: 20 * time.Millisecond}
+	p := MethodPolicy{
+		Method:  path,
+		Weight:  1,
+		Min:     1,
+		Initial: g.cfg.MaxExecuting,
+		Max:     g.cfg.MaxExecuting,
+		Target:  20 * time.Millisecond,
+	}
 	for _, candidate := range g.cfg.Methods {
 		if candidate.Method == path {
 			p = candidate
@@ -211,7 +226,20 @@ func (s *Server) Governance() GovernanceSnapshot {
 	snapshot.DroppedDecisions = g.dropped
 	for _, path := range g.order {
 		m := g.methods[path]
-		snapshot.Methods = append(snapshot.Methods, MethodState{Method: path, Limit: m.limit, Running: m.running, Queued: m.queued, Weight: m.policy.Weight, Samples: m.samples, P90: m.p90, Mode: m.mode, UnmetWindows: m.unmet, Generation: m.generation, Fallbacks: m.fallbacks, Resets: m.resets})
+		snapshot.Methods = append(snapshot.Methods, MethodState{
+			Method:       path,
+			Limit:        m.limit,
+			Running:      m.running,
+			Queued:       m.queued,
+			Weight:       m.policy.Weight,
+			Samples:      m.samples,
+			P90:          m.p90,
+			Mode:         m.mode,
+			UnmetWindows: m.unmet,
+			Generation:   m.generation,
+			Fallbacks:    m.fallbacks,
+			Resets:       m.resets,
+		})
 	}
 	snapshot.Decisions = append([]ControlDecision(nil), g.decisions...)
 	return snapshot
@@ -251,7 +279,16 @@ func (s *Server) ResetAdaptive(path string) error {
 	m.window = m.window[:0]
 	m.saturated, m.bad, m.failed = false, false, false
 	m.unmet, m.p90 = 0, 0
-	s.governor.recordDecision(ControlDecision{Method: path, Reason: "operator_reset", Previous: old, Next: m.limit, P90: p90, PreviousMode: previous, NextMode: m.mode, Generation: m.generation})
+	s.governor.recordDecision(ControlDecision{
+		Method:       path,
+		Reason:       "operator_reset",
+		Previous:     old,
+		Next:         m.limit,
+		P90:          p90,
+		PreviousMode: previous,
+		NextMode:     m.mode,
+		Generation:   m.generation,
+	})
 	s.dispatchLocked()
 	s.notifyLocked()
 	return nil
@@ -457,9 +494,24 @@ func (s *Server) handlerDoneLocked(r *execution, status Status, duration time.Du
 					reason = "demand_growth"
 				}
 				if old != m.limit || previous != m.mode {
-					g.recordDecision(ControlDecision{Method: r.path, Reason: reason, Previous: old, Next: m.limit, P90: m.p90, PreviousMode: previous, NextMode: m.mode, Generation: m.generation})
+					g.recordDecision(ControlDecision{
+						Method:       r.path,
+						Reason:       reason,
+						Previous:     old,
+						Next:         m.limit,
+						P90:          m.p90,
+						PreviousMode: previous,
+						NextMode:     m.mode,
+						Generation:   m.generation,
+					})
 					if s.cfg.Trace != nil {
-						s.cfg.Trace.record(TraceEvent{TraceRef: TraceRef{Method: r.path}, Kind: "control_adjusted", Reason: reason, Value: int64(old), Next: int64(m.limit)})
+						s.cfg.Trace.record(TraceEvent{
+							TraceRef: TraceRef{Method: r.path},
+							Kind:     "control_adjusted",
+							Reason:   reason,
+							Value:    int64(old),
+							Next:     int64(m.limit),
+						})
 					}
 				}
 				m.window = m.window[:0]

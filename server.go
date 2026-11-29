@@ -73,7 +73,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, methods: make(map[string]method), connections: make(map[*serverConn]struct{}), nativeSessions: make(map[*quicServerSession]struct{}), resources: newResources(cfg.Memory), governor: g}, nil
+	return &Server{
+		cfg:            cfg,
+		methods:        make(map[string]method),
+		connections:    make(map[*serverConn]struct{}),
+		nativeSessions: make(map[*quicServerSession]struct{}),
+		resources:      newResources(cfg.Memory),
+		governor:       g,
+	}, nil
 }
 func (s *Server) notifyLocked() {
 	if s.changed != nil {
@@ -448,7 +455,11 @@ func (p *serverConn) open(f wire.Frame) (bool, error) {
 		}
 		p.trace(f.ID, traceMethod, "open", "record_parsed", OK, 0)
 	}
-	if decodeErr != nil || uint64(len(f.Payload)) > uint64(p.link.cfg.MaxFrameBytes) || !validMethod(request.Method) || request.BudgetNanos <= 0 || request.Window < 1 || request.Window > 32 {
+	if decodeErr != nil ||
+		uint64(len(f.Payload)) > uint64(p.link.cfg.MaxFrameBytes) ||
+		!validMethod(request.Method) ||
+		request.BudgetNanos <= 0 ||
+		request.Window < 1 || request.Window > 32 {
 		return false, p.reject(f.ID, InvalidArgument, "invalid")
 	}
 	if !request.Stream && request.Window != 1 {
@@ -507,7 +518,24 @@ func (p *serverConn) open(f wire.Frame) (bool, error) {
 	if options {
 		ctx = context.WithValue(ctx, incomingMetadataKey{}, request.Metadata)
 	}
-	r := &execution{options: options, compression: request.Compression, plainBytes: request.PlainBytes, acceptGzip: request.AcceptGzip, streaming: request.Stream, encoding: encoding, peer: p, id: f.ID, ctx: ctx, cancel: cancel, stop: stop, window: request.Window, credits: request.Window, ack: make(chan struct{}), input: f, path: request.Method}
+	r := &execution{
+		options:     options,
+		compression: request.Compression,
+		plainBytes:  request.PlainBytes,
+		acceptGzip:  request.AcceptGzip,
+		streaming:   request.Stream,
+		encoding:    encoding,
+		peer:        p,
+		id:          f.ID,
+		ctx:         ctx,
+		cancel:      cancel,
+		stop:        stop,
+		window:      request.Window,
+		credits:     request.Window,
+		ack:         make(chan struct{}),
+		input:       f,
+		path:        request.Method,
+	}
 	if options {
 		r.ctx = context.WithValue(r.ctx, trailerWriterKey{}, r)
 	}

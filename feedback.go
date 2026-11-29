@@ -126,7 +126,18 @@ func (f *feedbackTracker) observe(path string, p *Pressure, requestAge ...time.D
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	epoch, err := hex.DecodeString(p.Epoch)
-	valid := err == nil && len(epoch) == 16 && p.Version == 1 && p.Sequence > 0 && p.Method == path && p.TTLMillis >= 50 && p.TTLMillis <= f.cfg.MaxAge.Milliseconds() && p.Limit >= 1 && p.Limit <= 4096 && p.Running >= 0 && p.Running <= 4096 && p.Queued >= 0 && p.Queued <= 4096 && p.PeersDemand >= 1 && p.PeersDemand <= 4096 && p.Recommended >= 1 && p.Recommended <= p.Limit && p.ReceiveUsed >= 0 && p.ReceiveLimit >= p.ReceiveUsed && p.ReceiveLimit <= 1<<40
+	valid := err == nil &&
+		len(epoch) == 16 &&
+		p.Version == 1 &&
+		p.Sequence > 0 &&
+		p.Method == path &&
+		p.TTLMillis >= 50 && p.TTLMillis <= f.cfg.MaxAge.Milliseconds() &&
+		p.Limit >= 1 && p.Limit <= 4096 &&
+		p.Running >= 0 && p.Running <= 4096 &&
+		p.Queued >= 0 && p.Queued <= 4096 &&
+		p.PeersDemand >= 1 && p.PeersDemand <= 4096 &&
+		p.Recommended >= 1 && p.Recommended <= p.Limit &&
+		p.ReceiveUsed >= 0 && p.ReceiveLimit >= p.ReceiveUsed && p.ReceiveLimit <= 1<<40
 	if !valid || f.epoch != "" && f.epoch != p.Epoch {
 		f.ignored++
 		return
@@ -161,7 +172,13 @@ func (f *feedbackTracker) snapshot() FeedbackStats {
 	defer f.mu.Unlock()
 	result := FeedbackStats{Enabled: true, Accepted: f.accepted, Ignored: f.ignored, Limited: f.limited}
 	for path, entry := range f.methods {
-		result.Methods = append(result.Methods, FeedbackMethod{path, entry.active, entry.pressure.Recommended, entry.pressure.Sequence, f.fresh(entry)})
+		result.Methods = append(result.Methods, FeedbackMethod{
+			Method:      path,
+			Active:      entry.active,
+			Recommended: entry.pressure.Recommended,
+			Sequence:    entry.pressure.Sequence,
+			Fresh:       f.fresh(entry),
+		})
 	}
 	sort.Slice(result.Methods, func(i, j int) bool { return result.Methods[i].Method < result.Methods[j].Method })
 	return result
@@ -209,5 +226,18 @@ func (s *Server) pressure(p *serverConn, path string) *Pressure {
 	}
 	g.sequence++
 	memory := s.resources.receive.snapshot()
-	return &Pressure{Version: 1, Epoch: g.epoch, Sequence: g.sequence, TTLMillis: g.cfg.FeedbackTTL.Milliseconds(), Method: path, Limit: method.limit, Running: method.running, Queued: method.queued, PeersDemand: peers, Recommended: share, ReceiveUsed: memory.Used, ReceiveLimit: memory.Limit}
+	return &Pressure{
+		Version:      1,
+		Epoch:        g.epoch,
+		Sequence:     g.sequence,
+		TTLMillis:    g.cfg.FeedbackTTL.Milliseconds(),
+		Method:       path,
+		Limit:        method.limit,
+		Running:      method.running,
+		Queued:       method.queued,
+		PeersDemand:  peers,
+		Recommended:  share,
+		ReceiveUsed:  memory.Used,
+		ReceiveLimit: memory.Limit,
+	}
 }

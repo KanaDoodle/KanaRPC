@@ -304,7 +304,21 @@ func (c *Client) openPrepared(prepared *preparedCall) (*Stream, error) {
 	c.nextID++
 	prepared.lease.retain()
 	prepared.transferred = true
-	p := &pending{options: prepared.options, encoding: prepared.encoding, client: c, id: c.nextID, ctx: callCtx, cancel: prepared.cancel, window: prepared.window, next: 1, method: prepared.method, leaveFeedback: prepared.leaveFeedback, attemptedAt: time.Now(), stopOwner: prepared.stopOwner, leaveAdmission: prepared.lease.release}
+	p := &pending{
+		options:        prepared.options,
+		encoding:       prepared.encoding,
+		client:         c,
+		id:             c.nextID,
+		ctx:            callCtx,
+		cancel:         prepared.cancel,
+		window:         prepared.window,
+		next:           1,
+		method:         prepared.method,
+		leaveFeedback:  prepared.leaveFeedback,
+		attemptedAt:    time.Now(),
+		stopOwner:      prepared.stopOwner,
+		leaveAdmission: prepared.lease.release,
+	}
 	c.wg.Add(1)
 	callbackReady := make(chan struct{})
 	p.stop = context.AfterFunc(callCtx, func() { <-callbackReady; p.localCancel() })
@@ -461,7 +475,8 @@ func (c *Client) handleFrame(f wire.Frame) bool {
 	}
 	if f.Kind == wire.Data || f.Kind == wire.DataEncoded {
 		p.mu.Lock()
-		encodingValid := p.encoding == encodingProtobuf && f.Kind == wire.DataEncoded || p.encoding == encodingJSON && f.Kind == wire.Data && json.Valid(f.Payload)
+		encodingValid := (p.encoding == encodingProtobuf && f.Kind == wire.DataEncoded) ||
+			(p.encoding == encodingJSON && f.Kind == wire.Data && json.Valid(f.Payload))
 		valid := !p.remoteEnded && f.Number == p.next && len(p.queue) < int(p.window) && encodingValid
 		if valid && !p.done {
 			p.next++
@@ -479,7 +494,11 @@ func (c *Client) handleFrame(f wire.Frame) bool {
 		return true
 	}
 	var end endRecord
-	if json.Unmarshal(f.Payload, &end) != nil || !knownCode(end.Code) || len(end.Message) > 256 || validateMetadata(end.Metadata) != nil || len(end.Metadata) > 0 && !p.options {
+	if json.Unmarshal(f.Payload, &end) != nil ||
+		!knownCode(end.Code) ||
+		len(end.Message) > 256 ||
+		validateMetadata(end.Metadata) != nil ||
+		(len(end.Metadata) > 0 && !p.options) {
 		c.fail(ErrProtocol)
 		return false
 	}

@@ -32,7 +32,15 @@ func (e *BudgetError) Error() string { return e.status.Error() }
 func (e *BudgetError) Unwrap() error { return &e.status }
 
 func (b *byteBudget) refusalLocked(n int64, absolute bool, message string) error {
-	e := &BudgetError{Class: [...]string{"receive", "send", "control_receive", "control_send", "encoding"}[b.kind], Scope: "owner", Requested: n, Used: b.stats.Used, Limit: b.stats.Limit, status: Status{Code: ResourceExhausted, Message: message}}
+	classNames := [...]string{"receive", "send", "control_receive", "control_send", "encoding"}
+	e := &BudgetError{
+		Class:     classNames[b.kind],
+		Scope:     "owner",
+		Requested: n,
+		Used:      b.stats.Used,
+		Limit:     b.stats.Limit,
+		status:    Status{Code: ResourceExhausted, Message: message},
+	}
 	if absolute {
 		e.Used = 0
 	}
@@ -264,7 +272,10 @@ func memoryConfig(c MemoryConfig) (MemoryConfig, error) {
 	if c.EncodingBytes == 0 {
 		c.EncodingBytes = 16 << 20
 	}
-	if c.ReceiveBytes < 1024 || c.SendBytes < 1024 || c.ControlBytes < 4096 || c.EncodingBytes < 1024 || c.EncodingBytes > 1<<40 || c.ReceiveBytes > 1<<40 || c.SendBytes > 1<<40 || c.ControlBytes > 16<<20 {
+	if c.ReceiveBytes < 1024 || c.ReceiveBytes > 1<<40 ||
+		c.SendBytes < 1024 || c.SendBytes > 1<<40 ||
+		c.EncodingBytes < 1024 || c.EncodingBytes > 1<<40 ||
+		c.ControlBytes < 4096 || c.ControlBytes > 16<<20 {
 		return c, errors.New("kanarpc: invalid record byte bounds")
 	}
 	return c, nil
@@ -280,10 +291,23 @@ type resources struct {
 }
 
 func newResources(c MemoryConfig) *resources {
-	return &resources{receive: byteBudget{kind: receiveMemory, stats: ByteStats{Limit: c.ReceiveBytes}}, send: byteBudget{kind: sendMemory, stats: ByteStats{Limit: c.SendBytes}}, controlReceive: byteBudget{kind: controlReceiveMemory, stats: ByteStats{Limit: c.ControlBytes}}, controlSend: byteBudget{kind: controlSendMemory, stats: ByteStats{Limit: c.ControlBytes}}, encoding: byteBudget{kind: encodingMemory, stats: ByteStats{Limit: c.EncodingBytes}}, buffers: bufferOwner{entries: make(map[*pending]struct{})}}
+	return &resources{
+		receive:        byteBudget{kind: receiveMemory, stats: ByteStats{Limit: c.ReceiveBytes}},
+		send:           byteBudget{kind: sendMemory, stats: ByteStats{Limit: c.SendBytes}},
+		controlReceive: byteBudget{kind: controlReceiveMemory, stats: ByteStats{Limit: c.ControlBytes}},
+		controlSend:    byteBudget{kind: controlSendMemory, stats: ByteStats{Limit: c.ControlBytes}},
+		encoding:       byteBudget{kind: encodingMemory, stats: ByteStats{Limit: c.EncodingBytes}},
+		buffers:        bufferOwner{entries: make(map[*pending]struct{})},
+	}
 }
 func (r *resources) snapshotLocked() MemoryStats {
-	return MemoryStats{r.receive.stats, r.send.stats, r.controlReceive.stats, r.controlSend.stats, r.encoding.stats}
+	return MemoryStats{
+		Receive:        r.receive.stats,
+		Send:           r.send.stats,
+		ControlReceive: r.controlReceive.stats,
+		ControlSend:    r.controlSend.stats,
+		Encoding:       r.encoding.stats,
+	}
 }
 func (r *resources) snapshot() MemoryStats {
 	if a := r.encoding.account; a != nil {
@@ -291,7 +315,13 @@ func (r *resources) snapshot() MemoryStats {
 		defer a.pool.mu.Unlock()
 		return r.snapshotLocked()
 	}
-	return MemoryStats{r.receive.snapshot(), r.send.snapshot(), r.controlReceive.snapshot(), r.controlSend.snapshot(), r.encoding.snapshot()}
+	return MemoryStats{
+		Receive:        r.receive.snapshot(),
+		Send:           r.send.snapshot(),
+		ControlReceive: r.controlReceive.snapshot(),
+		ControlSend:    r.controlSend.snapshot(),
+		Encoding:       r.encoding.snapshot(),
+	}
 }
 func newClientResources(c ClientConfig) (*resources, error) {
 	r := newResources(c.Memory)
@@ -305,7 +335,13 @@ func newClientResources(c ClientConfig) (*resources, error) {
 	return r, nil
 }
 func dataKind(kind wire.Kind) bool {
-	return kind == wire.Open || kind == wire.OpenEncoded || kind == wire.OpenOptions || kind == wire.Data || kind == wire.DataEncoded || kind == wire.DataOptions
+	switch kind {
+	case wire.Open, wire.OpenEncoded, wire.OpenOptions,
+		wire.Data, wire.DataEncoded, wire.DataOptions:
+		return true
+	default:
+		return false
+	}
 }
 func (r *resources) reserveRead(kind wire.Kind, n uint32) (func(), error) {
 	if !dataKind(kind) {

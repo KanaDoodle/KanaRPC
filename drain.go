@@ -60,7 +60,10 @@ func (s *Server) DrainWithReport(ctx context.Context) (report DrainReport, err e
 		s.mu.Unlock()
 		report.MemoryAfter = s.MemoryStats()
 		report.TotalFaults = deliveryFaults(report.After)
-		report.AddedFaults = DeliveryFaults{report.TotalFaults.LostTerminals - report.PriorFaults.LostTerminals, report.TotalFaults.IncompleteExchanges - report.PriorFaults.IncompleteExchanges}
+		report.AddedFaults = DeliveryFaults{
+			LostTerminals:       report.TotalFaults.LostTerminals - report.PriorFaults.LostTerminals,
+			IncompleteExchanges: report.TotalFaults.IncompleteExchanges - report.PriorFaults.IncompleteExchanges,
+		}
 		if report.TotalFaults.LostTerminals != 0 || report.TotalFaults.IncompleteExchanges != 0 {
 			if err == nil {
 				err = ErrDelivery

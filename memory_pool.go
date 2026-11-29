@@ -98,7 +98,13 @@ func NewMemoryPool(cfg MemoryPoolConfig, maxAccounts int) (*MemoryPool, error) {
 		return nil, errors.New("kanarpc: invalid pool bounds")
 	}
 	p := &MemoryPool{cfg: cfg, limit: maxAccounts, accounts: make(map[*MemoryAccount]struct{})}
-	p.classes = [5]ByteStats{{Limit: cfg.Memory.ReceiveBytes}, {Limit: cfg.Memory.SendBytes}, {Limit: cfg.Memory.ControlBytes}, {Limit: cfg.Memory.ControlBytes}, {Limit: cfg.Memory.EncodingBytes}}
+	p.classes = [5]ByteStats{
+		{Limit: cfg.Memory.ReceiveBytes},
+		{Limit: cfg.Memory.SendBytes},
+		{Limit: cfg.Memory.ControlBytes},
+		{Limit: cfg.Memory.ControlBytes},
+		{Limit: cfg.Memory.EncodingBytes},
+	}
 	p.data.Limit = cfg.DataBytes
 	p.total.Limit = cfg.DataBytes + 2*cfg.Memory.ControlBytes
 	return p, nil
@@ -187,7 +193,16 @@ func (p *MemoryPool) notifyLocked() {
 	}
 }
 func (a *MemoryAccount) snapshotLocked() MemoryAccountStats {
-	s := MemoryAccountStats{ID: a.id, Retired: a.retired, Bound: a.bound, OwnerClosed: a.ownerClosed, Released: a.released, Leases: a.leases, EncodingWaiters: a.waiters, Unread: a.unread}
+	s := MemoryAccountStats{
+		ID:              a.id,
+		Retired:         a.retired,
+		Bound:           a.bound,
+		OwnerClosed:     a.ownerClosed,
+		Released:        a.released,
+		Leases:          a.leases,
+		EncodingWaiters: a.waiters,
+		Unread:          a.unread,
+	}
 	if r := a.resources; r != nil {
 		s.Memory = r.snapshotLocked()
 		s.DataBytes = s.Memory.Receive.Used + s.Memory.Send.Used + s.Memory.Encoding.Used
@@ -213,7 +228,24 @@ func (p *MemoryPool) Accounts() []MemoryAccountStats {
 func (p *MemoryPool) Stats() MemoryPoolStats {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := MemoryPoolStats{Memory: MemoryStats{p.classes[0], p.classes[1], p.classes[2], p.classes[3], p.classes[4]}, Data: p.data, Total: p.total, Unread: p.unread, Accounts: len(p.accounts), PeakAccounts: p.peak, Limit: p.limit, Created: p.created, Released: p.released, Sealed: p.sealed}
+	s := MemoryPoolStats{
+		Memory: MemoryStats{
+			Receive:        p.classes[0],
+			Send:           p.classes[1],
+			ControlReceive: p.classes[2],
+			ControlSend:    p.classes[3],
+			Encoding:       p.classes[4],
+		},
+		Data:         p.data,
+		Total:        p.total,
+		Unread:       p.unread,
+		Accounts:     len(p.accounts),
+		PeakAccounts: p.peak,
+		Limit:        p.limit,
+		Created:      p.created,
+		Released:     p.released,
+		Sealed:       p.sealed,
+	}
 	for a := range p.accounts {
 		v := a.snapshotLocked()
 		g := &s.Active

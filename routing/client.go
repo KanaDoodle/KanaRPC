@@ -134,7 +134,12 @@ func newClient(ctx context.Context, source Source, cfg Config, dial dialFunc) (*
 	if cfg.DialBackoff == 0 {
 		cfg.DialBackoff = 100 * time.Millisecond
 	}
-	if cfg.MaxConnections < 1 || cfg.MaxConnections > 256 || cfg.MaxInFlight < 1 || cfg.MaxInFlight > 4096 || cfg.MaxEndpoints < 1 || cfg.MaxEndpoints > 4096 || cfg.PollInterval < time.Millisecond || cfg.PollInterval > time.Minute || cfg.DialTimeout <= 0 || cfg.DialTimeout > time.Minute || cfg.DialBackoff < time.Millisecond || cfg.DialBackoff > time.Minute {
+	if cfg.MaxConnections < 1 || cfg.MaxConnections > 256 ||
+		cfg.MaxInFlight < 1 || cfg.MaxInFlight > 4096 ||
+		cfg.MaxEndpoints < 1 || cfg.MaxEndpoints > 4096 ||
+		cfg.PollInterval < time.Millisecond || cfg.PollInterval > time.Minute ||
+		cfg.DialTimeout <= 0 || cfg.DialTimeout > time.Minute ||
+		cfg.DialBackoff < time.Millisecond || cfg.DialBackoff > time.Minute {
 		return nil, errors.New("routing: invalid resource bounds")
 	}
 	if e := normalizePolicy(&cfg); e != nil {
@@ -173,7 +178,21 @@ func newClient(ctx context.Context, source Source, cfg Config, dial dialFunc) (*
 		return nil, err
 	}
 	owner, cancel := context.WithCancel(ctx)
-	c := &Client{routes: map[rpc.Endpoint]*circuitState{}, memory: memory, source: source, cfg: cfg, dial: dial, ctx: owner, cancel: cancel, view: make(chan struct{}, 1), changed: make(chan struct{}), desired: make(map[rpc.Endpoint]struct{}), active: make(map[rpc.Endpoint]*entry), entries: make(map[*entry]struct{}), backoff: make(map[rpc.Endpoint]time.Time)}
+	c := &Client{
+		routes:  make(map[rpc.Endpoint]*circuitState),
+		memory:  memory,
+		source:  source,
+		cfg:     cfg,
+		dial:    dial,
+		ctx:     owner,
+		cancel:  cancel,
+		view:    make(chan struct{}, 1),
+		changed: make(chan struct{}),
+		desired: make(map[rpc.Endpoint]struct{}),
+		active:  make(map[rpc.Endpoint]*entry),
+		entries: make(map[*entry]struct{}),
+		backoff: make(map[rpc.Endpoint]time.Time),
+	}
 	c.view <- struct{}{}
 	go c.loop()
 	return c, nil
@@ -248,12 +267,20 @@ func (c *Client) refresh(ctx context.Context) error {
 	wanted := make(map[rpc.Endpoint]struct{})
 	ids := make(map[string]bool)
 	if err == nil {
-		if snapshot.Revision < 1 || snapshot.ClusterID == 0 || len(snapshot.Endpoints) > c.cfg.MaxEndpoints || c.cluster != 0 && c.cluster != snapshot.ClusterID || snapshot.Revision < c.revision {
+		if snapshot.Revision < 1 ||
+			snapshot.ClusterID == 0 ||
+			len(snapshot.Endpoints) > c.cfg.MaxEndpoints ||
+			(c.cluster != 0 && c.cluster != snapshot.ClusterID) ||
+			snapshot.Revision < c.revision {
 			err = ErrSnapshot
 		}
 		if err == nil {
 			for _, endpoint := range snapshot.Endpoints {
-				if endpoint.ID == "" || len(endpoint.ID) > 128 || ids[endpoint.ID] || endpoint.Transport != c.cfg.Transport || endpoint.Validate() != nil {
+				if endpoint.ID == "" ||
+					len(endpoint.ID) > 128 ||
+					ids[endpoint.ID] ||
+					endpoint.Transport != c.cfg.Transport ||
+					endpoint.Validate() != nil {
 					err = ErrSnapshot
 					break
 				}
@@ -293,7 +320,12 @@ func (c *Client) refresh(ctx context.Context) error {
 	}
 	for key, e := range c.active {
 		_, keep := wanted[key]
-		if !keep || dead(e.caller) || c.cfg.IdleTimeout > 0 && e.users == 0 && !e.dialing && !e.lastUsed.IsZero() && time.Since(e.lastUsed) >= c.cfg.IdleTimeout {
+		idleExpired := c.cfg.IdleTimeout > 0 &&
+			e.users == 0 &&
+			!e.dialing &&
+			!e.lastUsed.IsZero() &&
+			time.Since(e.lastUsed) >= c.cfg.IdleTimeout
+		if !keep || dead(e.caller) || idleExpired {
 			c.retireLocked(e)
 		}
 	}
