@@ -1,105 +1,133 @@
 # KanaRPC
 
-**KanaRPC 是一个 Go RPC 框架，在过载时限制请求接纳，为并发调用分配有界资源，并跟踪取消与停机时的交付结果。** 支持普通调用、服务端流式调用、JSON / Protobuf 和 TCP/TLS / 原生 QUIC。
+KanaRPC 是一个基于 Go 实现的 RPC 框架，核心聚焦于**过载时的请求治理、并发调用的有界内存控制、以及取消与优雅停机时的可观测交付**。支持普通调用（Unary）、服务端流式调用（Server Streaming）、JSON / Protobuf 编解码、以及 TCP / TLS / 原生 QUIC 传输。
 
-[本地演示](#快速体验) · [业务接入](#业务接入) · [压测与验证](#压测与验证) · [架构与协议](#架构与调用链)
+[核心设计](#核心设计) · [快速体验](#快速体验) · [快速上手](#快速上手) · [压测与优化](#压测与优化) · [文档索引](#文档索引)
+
+---
 
 ## 核心设计
 
-| 问题 | 实现 | 证据 |
-|---|---|---|
-| 慢方法积压时怎样限制新请求 | 服务端按方法加权调度，用有界队列限制等待，按处理器耗时通过 AIMD 调整执行并发。客户端用短效反馈在编码前接纳或拒绝 | [过载对照实验](docs/verification/governance-r7c/report.md) |
-| 请求数有限，怎样约束并发编码和未读数据 | 连接和连接池有字节预算，流式发送受信用窗口限制。未读流、进行中的解码和退休连接持有的缓冲继续计入预算，直至释放 | [池级预算与故障测试](docs/verification/pool-r9a/report.md) |
-| 停机时怎样知道哪些请求已经收尾 | 统一排队、远端取消、终态回执和资源释放。`DrainWithReport` 分别报告资源是否退出和协议交付故障，业务提交由应用确认 | [关闭与故障注入](docs/drain-r9c.md) |
+相比“能发包、能反射调方法”的基础 RPC 实现，KanaRPC 重点解决三个服务在真实并发和故障下容易踩坑的问题：
+
+| 工程问题 | 设计与实现 | 详细说明 |
+| --- | --- | --- |
+| **慢方法积压如何避免拖垮整个服务？** | 服务端采用按方法加权公平调度（`MethodFair`）+ 有界等待队列，结合处理器驻留时间 P90 窗口的 AIMD 自适应并发控制与固定限额回退；服务端在响应中回传短效压力元数据，客户端在编码发送前即可提前拒载。 | [过载治理与资源控制](docs/governance.md) |
+| **并发大包或慢消费者如何防止内存打爆？** | 在连接级与连接池级维护原子字节租约（`byteBudget` / `MemoryPool`），读取帧头后先预留预算再分配 payload；流式发送受信用窗口（`CREDIT`）约束，未读流缓冲和退休连接持有的数据持续计入预算直到释放。 | [过载治理与资源控制](docs/governance.md#分层字节预算) |
+| **优雅停机时如何判断请求是否安全收尾？** | 统一请求状态机收敛取消、超时与终态回执（`END` / `ACK` / QUIC `FIN`）。`DrainWithReport` 明确区分“框架资源已退出（`Quiescent`）”与“协议终态回执丢失（`DeliveryFaults`）”，不把协议交付混同于业务提交。 | [优雅关闭与交付语义](docs/governance.md#优雅关闭与交付语义) |
+
+### 完整调用链
+
+```text
+业务调用 / 生成 SDK
+  → ClientPipeline（总 deadline / 拦截器 / 按尝试 QPS 限流 / 显式幂等重试）
+  → routing 连接池（etcd 新鲜度快照 / RR·WRR·P2C / Endpoint 熔断与连接退休）
+  → 客户端准入（短效压力反馈 / 编码前字节预留 / 按需 gzip）
+  → KNR2 协议层（TCP / TLS / 原生 QUIC 有界帧收发）
+  → 服务端准入与调度（就绪检查 / 有界队列 / 方法公平 / AIMD 并发槽）
+  → 中间件与鉴权 → 解压解码 → 业务执行 → 信用窗口流控
+  → END + 协议回执 ACK / QUIC FIN → 资源释放
+```
+
+### 业务落地
+
+KanaRPC 已作为独立 Go 模块接入 [CampusTrace](https://github.com/KanaDoodle/CampusTrace) 的 `Worker → Analysis` 岗位分析链路，负责 TCP 连接复用、etcd 实例发现与节点平滑摘除、有界执行并发控制与远端取消传播；业务侧结合 `routing.AdmissionError` 明确区分“发送前本地拒载（可安全重试）”与“已派发结果未知（不自动重放）”。
+
+---
 
 ## 快速体验
 
-需要 Go 1.26.10+，推荐 Go 1.27.3 或所在分支的最新安全补丁。在仓库根目录运行：
+环境要求 Go 1.26.10+（仓库工具链为 Go 1.27.3）。
+
+### 1. 交互式治理控制台（推荐）
 
 ```sh
 go run ./cmd/showcase
 ```
 
-打开 [127.0.0.1:8080](http://127.0.0.1:8080/)，通过三组操作观察一次请求如何经过框架。
+打开浏览器访问 `http://127.0.0.1:8080/`，内置本机 QUIC 服务与可调模拟负载（无需 etcd 或前端构建），可以直观演练：
 
-1. **制造过载**。调整请求速率、慢请求比例和后端槽位，观察并发上限、排队与客户端提前拒绝。
-2. **取消流式请求**。收到片段后取消，沿时间线核对取消信号、处理器返回和资源释放。
-3. **执行优雅关闭**。注入一次终态未回执故障，分别查看资源退出和交付结果。
+1. **制造过载**：调高请求速率或慢请求比例，观察并发上限调整、排队积压与客户端提前拒载；
+2. **取消流式请求**：接收部分片段后主动取消，沿时间线查看取消传播、处理器退出与预算释放；
+3. **优雅关闭与故障注入**：注入一次终态未回执故障，观察 `Quiescent` 与 `DeliveryFaults` 的分离报告。
 
-控制台使用本机 QUIC 和可调的模拟负载，启动无需 etcd、容器或 npm。[操作指南](docs/showcase-r10.md) · [界面截图（注入未回执故障）](docs/verification/showcase-r10/showcase-final.png) · [链路验证](docs/verification/showcase-r10/report.md)
+![治理控制台界面](docs/assets/showcase.png)
 
-## 业务接入
+### 2. 完整生产链路与 Protobuf 示例
 
-CampusTrace 的 Worker 通过 KanaRPC 调用岗位分析服务，使用 TCP 普通调用、etcd 服务发现、连接复用、固定执行上限和远端取消。业务重试与写入回执由 CampusTrace 管理。[接入设计与验收](https://github.com/KanaDoodle/CampusTrace/blob/main/docs/kanarpc-migration.md)
+```sh
+# 跑通鉴权、类型化 Protobuf、服务端流、按需 gzip、OTel 追踪与 Drain（支持 -transport tcp|tls|quic）
+go run ./cmd/production-demo
 
-## 接进你的项目
+# 跑通 Protobuf 生成 SDK 的普通调用、服务端流与远端取消
+go run ./cmd/protobuf-demo
+```
 
-模块路径为 `github.com/KanaDoodle/KanaRPC`。处理器显式接收 `context.Context`：
+---
+
+## 快速上手
 
 ```go
+// 服务端：注册强类型方法并启动监听
 server, err := kanarpc.NewServer(kanarpc.ServerConfig{})
-// 检查 err 后注册方法。
+if err != nil {
+    log.Fatal(err)
+}
 err = kanarpc.RegisterUnary(server, "/math/add", func(ctx context.Context, in [2]int) (int, error) {
     return in[0] + in[1], ctx.Err()
 })
-// 检查 err，创建 net.Listener，再调用 server.Serve(listener)。
-// 客户端：
-// client, err := kanarpc.Dial(ctx, address, kanarpc.ClientConfig{})
-// err = client.Call(ctx, "/math/add", [2]int{1, 2}, &sum)
+// 创建 net.Listener 后调用 server.Serve(listener)
+
+// 客户端：发起普通调用
+client, err := kanarpc.Dial(ctx, address, kanarpc.ClientConfig{})
+var sum int
+err = client.Call(ctx, "/math/add", [2]int{1, 2}, &sum)
 ```
 
-这是注册与调用片段；完整可运行示例见 [连接管理](routing/example_test.go) 和 [关闭报告](drain_example_test.go)。服务端流使用 `RegisterStream`，客户端通过 `Stream/Recv` 消费结果，提前结束时调用 `Close`。版本选择与独立消费模块的接入方式见 [开发说明](docs/development.md)。
+完整可运行示例见 [routing/example_test.go](routing/example_test.go)（服务发现与连接池）和 [drain_example_test.go](drain_example_test.go)（优雅关闭报告）。Protobuf 代码生成与 SDK 接入见 [Protobuf 使用指南](docs/protobuf.md)。
 
-运行 `go run ./cmd/protobuf-demo` 可体验生成 SDK 的普通调用、流式接收与远端取消。`.proto` 定义、代码生成和连接池接入见 [Protobuf 使用指南](docs/protobuf.md)，让类型帮你记住方法和参数 (•̀ᴗ•́)و
+---
 
-准备接进独立应用时，按 [SDK 治理与发布](docs/sdk-r12.md) 固定版本、检查生成代码和 schema 兼容性。历史验收证据保留在仓库中，Go 模块下载包专注 SDK 源码与使用文档。
+## 压测与优化
 
-## 跑通业务接入链
+为了避免自说自话，KanaRPC 在同机双进程、同 `.proto`、单条复用连接、逐片校验数据的条件下与 `grpc-go v1.85.0` 做了对照压测，并基于 `pprof` 完成了针对性优化。**高并发下 KanaRPC 吞吐仍落后于 `grpc-go`，具体差距与权衡如实记录在 [性能基准与优化](docs/benchmarks.md) 中。**
 
-```sh
-go run ./cmd/production-demo
-# 也可以选择 -transport tls 或 -transport quic。
-```
+| 场景（本机 loopback，Apple M5，GOMAXPROCS=4） | 优化前 / 基线 | 优化后 | 同条件 `grpc-go` | 说明 |
+| --- | ---: | ---: | ---: | --- |
+| **TCP 短流**（8 × 1 KiB，并发 16） | 18,226 RPC/s<br>P95 1.21 ms | **24,695 RPC/s (+35.7%)**<br>P95 **0.85 ms** | 74,306 RPC/s<br>P95 0.37 ms | 合并 `CREDIT` 返还 + 按需通知 + TCP `writev`，服务端分配从 27.9 → 18.7 kB/RPC |
+| **TCP 长流**（64 × 1 KiB，并发 16） | 2,876 RPC/s<br>P95 6.26 ms | **3,608 RPC/s (+26.0%)**<br>P95 **4.82 ms** | 18,881 RPC/s<br>P95 1.22 ms | 覆盖多轮跨信用窗口（默认窗口 32）返还 |
+| **TCP 普通调用**（64 B，并发 16） | 50,505 RPC/s | **51,557 RPC/s (+2.7%)** | 121,894 RPC/s | 逐帧同步写 + 显式 ACK 语义导致与 HTTP/2 `loopyWriter` 存在固有差距 |
+| **过载容量切换实验**（服务端自适应 → 加入客户端反馈） | 6,070 按时完成 | **6,884 按时完成 (+13.4%)** | — | 总成功数 −3.6%（提前拒载 1,503 次慢请求以换取无超时排队） |
 
-示例在本机完成鉴权、类型化请求、流式响应、压缩、追踪和关闭。接入选项、临时证书和调试 CLI 见[完整调用链](docs/production-r15.md)。
+> 注：后续引入完整调用管线（Metadata / 拦截器 / 鉴权 / 压缩选项）后，在关闭可选功能的默认路径复测中，TCP 短流吞吐相对优化峰值回退了约 **−9.76%**。所有测试均在本机 loopback 完成，跨机 WAN 与长时压力需结合真实部署环境验证。
 
-## 架构与调用链
-
-根包负责请求状态机、编解码、传输适配和资源治理；`discovery` 提供 etcd 注册与快照；`routing` 消费发现快照并管理连接。QUIC 传输基于 quic-go，注册发现基于 etcd client。
-
-一次请求会走过这条路线：**业务管线与凭证 → 路由 / 限流 / 总 deadline → 客户端接纳与编码预留 → 编码与按需压缩 → 服务端接纳与方法调度 → 鉴权 / 解压 / 执行 / 信用流控 → END 与协议回执 → 请求退休与资源释放**。取消、截止时间和连接故障通过同一状态机参与终态结算。编码准备、排队、执行、回执等待与未读数据分别统计，便于定位压力来源。
-
-| 文档 | 内容 |
-| --- | --- |
-| [架构与演进](docs/rewrite-plan.md)、[KNR2 协议](docs/protocol-v2.md) | 模块职责、请求状态与帧契约 |
-| [业务接入与完整调用链](docs/production-r15.md) | 元数据、中间件、鉴权、gzip、观测、就绪发布和调用策略 |
-| [Protobuf 与 Go SDK](docs/protobuf.md)、[组件评估](docs/components-20261101.md) | 接口定义、二进制负载、生成代码与依赖升级 |
-| [传输与发现](docs/transport-r7b.md)、[连接管理](docs/connections-r8c.md) | TLS/QUIC、etcd 一致性与连接归属 |
-| [过载治理](docs/governance-r7c.md)、[控制回退](docs/control-r8a.md) | 调度、延迟目标、压力反馈与复位 |
-| [编码前接纳](docs/resources-r8b.md)、[共享预算](docs/pool-r9a.md) | 字节租约、未读流与退休对象统计 |
-| [关闭与故障计数](docs/drain-r9c.md)、[使用约束](docs/operating-notes.md) | 取消、回执、关闭结果与部署要求 |
-| [网络诊断](docs/network-r8d.md)、[QUIC 发送](docs/quic-r9b.md)、[小请求分析](docs/quic-r9d.md) | 根因、内部基线和优化取舍 |
-
-## 压测与验证
-
-| 验证场景 | 结果 |
-|---|---|
-| 过载与恢复 | 在本机容量切换实验中，相比仅服务端自适应，加入客户端反馈后按时完成数增加 13.4%，成功总数下降 3.6%。提前拒绝部分请求，减少等待。[实验与退化样本](docs/verification/governance-r7c/report.md) |
-| TCP 流式优化 | R14 本机双进程、并发 16、每次 8 × 1 KiB 的流式调用，内核优化后吞吐由 18,226 升至 24,695 RPC/s，P95 由 1.21 ms 降至 0.85 ms，均为四轮中位数。相同条件下 grpc-go 吞吐为 74,306 RPC/s。[同条件对照](docs/grpc-optimization-r14.md) |
-| 后续调用管线回归 | R15 默认路径复测中，TCP 短流吞吐相对 R14 的配对变化中位数为 −9.76%。[完整结果](docs/verification/production-r15/README.md) |
+### 运行测试
 
 ```sh
 GOWORK=off go build -mod=readonly ./...
-GOWORK=off go test ./...
-GOWORK=off go test -race ./...
+GOWORK=off go test -count=1 ./...
+GOWORK=off go test -race -count=1 ./...
 ```
 
-etcd 集成用例需要独立实例，可通过 [开发说明](docs/development.md) 中的 runner 自动创建和回收。各阶段的环境、源码快照、完整请求结果、失败与退化数据保存在 [验证索引](docs/verification/README.md)。已有测量来自本机 loopback 与本地 Linux VM；真实双机、WAN、多成员 etcd 和模型推理性能尚未验证。
+etcd 集成测试（需要本机安装 `etcd`，脚本会自动起停独占临时实例）：
 
-普通与流式调用的 TCP/TLS 外部基线见 [grpc-go 同条件对照](docs/grpc-comparison-r13.md)，包含完整矩阵、CPU/分配开销及不利结果。后续的 profile 定位、信用合并与 TCP writev 记录见 [并发与流式优化](docs/grpc-optimization-r14.md)。
+```sh
+python3 scripts/verify-discovery.py --output /tmp/kanarpc-test
+python3 scripts/verify-discovery.py --output /tmp/kanarpc-race --race
+```
 
-## 兼容性与许可
+---
 
-KNR2 v2 使用独立的协议和运行内核，与旧 KanaRPC-Go wire protocol 分离。接入时显式选择端点与传输；业务幂等、方法鉴权及重试策略由应用管理。其他资源、取消和回执契约统一见 [使用约束](docs/operating-notes.md)。
+## 文档索引
 
-项目采用 [AGPL-3.0](LICENSE)。实现沿革、旧项目关系和第三方依赖记录见 [ORIGINS.md](ORIGINS.md)。
+| 文档 | 内容 |
+| --- | --- |
+| [架构与 KNR2 协议](docs/architecture.md) | 模块划分、24 字节帧格式、能力协商、状态机、传输层与服务发现/路由 |
+| [过载治理与资源控制](docs/governance.md) | 方法公平调度、AIMD 与固定回退、客户端压力反馈、分层字节预算与优雅关闭 |
+| [性能基准与调优记录](docs/benchmarks.md) | `grpc-go` 同条件对比、pprof 定位分析、三项核心优化、过载实验与负结果记录 |
+| [Protobuf 与代码生成](docs/protobuf.md) | `.proto` 定义、`protoc-gen-kanarpc` 插件使用与类型化 SDK 接入 |
+| [开发、测试与工程约束](docs/development.md) | 构建测试脚本、CLI 调试工具、安全配置与明确的边界说明 |
+
+## 许可
+
+项目采用 [AGPL-3.0](LICENSE) 许可协议，依赖与来源说明见 [ORIGINS.md](ORIGINS.md)。
