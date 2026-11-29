@@ -1,2 +1,0 @@
-ok  	github.com/KanaDoodle/KanaRPC	7.157s
-?   	github.com/KanaDoodle/KanaRPC/cmd/showcase	[no test files]
