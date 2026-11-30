@@ -180,6 +180,7 @@ func (s *Server) serveRecords(listener net.Listener, security *tls.Config, hands
 			continue
 		}
 		if e := applyKeepAlive(conn, s.cfg.TCPKeepAlive); e != nil {
+			s.mu.Unlock()
 			closeSocket(conn)
 			continue
 		}
