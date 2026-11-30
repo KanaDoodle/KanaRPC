@@ -54,7 +54,9 @@ func NewClientPipeline(inner ServiceCaller, cfg PipelineConfig) (*ClientPipeline
 	if cfg.Retry.Backoff == 0 {
 		cfg.Retry.Backoff = 25 * time.Millisecond
 	}
-	if cfg.Retry.MaxAttempts < 1 || cfg.Retry.MaxAttempts > 5 || cfg.Retry.Backoff < time.Millisecond || cfg.Retry.Backoff > time.Second || len(cfg.Retry.IdempotentMethods) > 1024 {
+	if cfg.Retry.MaxAttempts < 1 || cfg.Retry.MaxAttempts > 5 ||
+		cfg.Retry.Backoff < time.Millisecond || cfg.Retry.Backoff > time.Second ||
+		len(cfg.Retry.IdempotentMethods) > 1024 {
 		return nil, errors.New("kanarpc: invalid retry policy")
 	}
 	safe := map[string]bool{}
@@ -87,7 +89,12 @@ func (p *ClientPipeline) begin(ctx context.Context, method string, stream bool) 
 	ctx, finish, e := beginInterceptors(ctx, info, p.cfg.Interceptors)
 	var once sync.Once
 	done := func(err error, attempts int) {
-		once.Do(func() { defer lease.release(); defer cancel(); defer stop(); finish(err, attempts) })
+		once.Do(func() {
+			defer lease.release()
+			defer cancel()
+			defer stop()
+			finish(err, attempts)
+		})
 	}
 	if e != nil {
 		done(e, 0)
@@ -96,7 +103,12 @@ func (p *ClientPipeline) begin(ctx context.Context, method string, stream bool) 
 	return ctx, done, nil
 }
 func retryable(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrDelivery) || errors.Is(err, ErrProtocol) || errors.Is(err, ErrCapabilities) {
+	if err == nil ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrDelivery) ||
+		errors.Is(err, ErrProtocol) ||
+		errors.Is(err, ErrCapabilities) {
 		return false
 	}
 	var b *BudgetError

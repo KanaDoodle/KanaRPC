@@ -43,7 +43,17 @@ func quicConfig(c QUICConfig, handshake time.Duration) (QUICConfig, *quic.Config
 	if c.MaxStreams < 1 || c.MaxStreams > 4096 || c.IdleTimeout <= 0 || c.FirstRecordTimeout <= 0 {
 		return c, nil, errors.New("kanarpc: invalid QUIC bounds")
 	}
-	return c, &quic.Config{KeepAlivePeriod: c.KeepAlivePeriod, HandshakeIdleTimeout: handshake, MaxIdleTimeout: c.IdleTimeout, MaxIncomingStreams: int64(c.MaxStreams), MaxIncomingUniStreams: -1, InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 1 << 20, InitialConnectionReceiveWindow: 512 << 10, MaxConnectionReceiveWindow: 8 << 20}, nil
+	return c, &quic.Config{
+		KeepAlivePeriod:                c.KeepAlivePeriod,
+		HandshakeIdleTimeout:           handshake,
+		MaxIdleTimeout:                 c.IdleTimeout,
+		MaxIncomingStreams:             int64(c.MaxStreams),
+		MaxIncomingUniStreams:          -1,
+		InitialStreamReceiveWindow:     64 << 10,
+		MaxStreamReceiveWindow:         1 << 20,
+		InitialConnectionReceiveWindow: 512 << 10,
+		MaxConnectionReceiveWindow:     8 << 20,
+	}, nil
 }
 
 // QUICListener explicitly owns a packet socket and transport. Stopping new
@@ -80,7 +90,11 @@ func ListenQUIC(address string, security TLSOptions, options QUICConfig) (*QUICL
 }
 func (l *QUICListener) Addr() net.Addr { return l.packet.LocalAddr() }
 func (l *QUICListener) Close() error {
-	l.once.Do(func() { _ = l.listener.Close(); _ = l.transport.Close(); _ = l.packet.Close() })
+	l.once.Do(func() {
+		_ = l.listener.Close()
+		_ = l.transport.Close()
+		_ = l.packet.Close()
+	})
 	return nil
 }
 
@@ -105,7 +119,12 @@ func (s *Server) ServeQUIC(listener *QUICListener) error {
 	s.listener = admissionCloser{listener.listener.Close}
 	s.notifyLocked()
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.accepting = false; s.notifyLocked(); s.mu.Unlock() }()
+	defer func() {
+		s.mu.Lock()
+		s.accepting = false
+		s.notifyLocked()
+		s.mu.Unlock()
+	}()
 	for {
 		conn, err := listener.listener.Accept(context.Background())
 		if err != nil {
@@ -176,7 +195,10 @@ func (p *quicServerSession) barrier(peer *serverConn, f wire.Frame) {
 }
 
 func (p *quicServerSession) close() {
-	p.once.Do(func() { p.cancel(ErrClosed); _ = p.conn.CloseWithError(nativeShutdown, "server closed") })
+	p.once.Do(func() {
+		p.cancel(ErrClosed)
+		_ = p.conn.CloseWithError(nativeShutdown, "server closed")
+	})
 }
 func (p *quicServerSession) run() {
 	s := p.server
@@ -195,7 +217,15 @@ func (p *quicServerSession) run() {
 		}
 		ctx, cancel := context.WithCancelCause(p.ctx)
 		channel := &nativeChannel{Stream: stream}
-		peer := &serverConn{server: s, native: p, link: newLink(channel, s.cfg.IO), ctx: ctx, cancel: cancel, requests: make(map[uint64]*execution), peerFIN: make(chan struct{})}
+		peer := &serverConn{
+			server:   s,
+			native:   p,
+			link:     newLink(channel, s.cfg.IO),
+			ctx:      ctx,
+			cancel:   cancel,
+			requests: make(map[uint64]*execution),
+			peerFIN:  make(chan struct{}),
+		}
 		peer.traceChannel = s.cfg.Trace.newChannel()
 		peer.link.resources = s.resources
 		// A stream that never supplies Open must not retain its reader forever.
@@ -394,7 +424,15 @@ func DialQUIC(ctx context.Context, address string, security TLSOptions, options 
 		_ = packet.Close()
 		return nil, err
 	}
-	client := &QUICClient{conn: conn, packet: packet, cfg: cfg, children: make(map[*Client]struct{}), ctx: owner, cancel: stop, resources: res}
+	client := &QUICClient{
+		conn:      conn,
+		packet:    packet,
+		cfg:       cfg,
+		children:  make(map[*Client]struct{}),
+		ctx:       owner,
+		cancel:    stop,
+		resources: res,
+	}
 	if cfg.RequiredFeatures != 0 {
 		stream, err := conn.OpenStreamSync(budget)
 		if err == nil {
@@ -421,7 +459,11 @@ func DialQUIC(ctx context.Context, address string, security TLSOptions, options 
 			return nil, err
 		}
 	}
-	client.stopConn = context.AfterFunc(conn.Context(), func() { res.admission.close(); stop(); _ = packet.Close() })
+	client.stopConn = context.AfterFunc(conn.Context(), func() {
+		res.admission.close()
+		stop()
+		_ = packet.Close()
+	})
 	return client, nil
 }
 func (c *QUICClient) Stats() QUICStats {

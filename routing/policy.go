@@ -79,7 +79,10 @@ func normalizePolicy(c *Config) error {
 		if v.OpenTimeout == 0 {
 			v.OpenTimeout = time.Second
 		}
-		if v.Window < 1 || v.Window > 256 || v.MinSamples < 1 || v.MinSamples > v.Window || v.FailureRatio <= 0 || v.FailureRatio > 1 || v.FailureRatio != v.FailureRatio || v.OpenTimeout < time.Millisecond || v.OpenTimeout > time.Minute {
+		if v.Window < 1 || v.Window > 256 ||
+			v.MinSamples < 1 || v.MinSamples > v.Window ||
+			v.FailureRatio <= 0 || v.FailureRatio > 1 || v.FailureRatio != v.FailureRatio ||
+			v.OpenTimeout < time.Millisecond || v.OpenTimeout > time.Minute {
 			return errors.New("routing: invalid circuit policy")
 		}
 		c.Circuit = &v

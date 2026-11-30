@@ -42,7 +42,15 @@ func (r *Registry) Watch(ctx context.Context, service string, transport rpc.Tran
 		return nil, errors.New("discovery: explicit service and transport required")
 	}
 	owner, cancel := context.WithCancel(ctx)
-	h := &Resolver{registry: r, prefix: r.prefix(service), transport: transport, ctx: owner, cancel: cancel, done: make(chan struct{}), nodes: make(map[string]rpc.Endpoint)}
+	h := &Resolver{
+		registry:  r,
+		prefix:    r.prefix(service),
+		transport: transport,
+		ctx:       owner,
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		nodes:     make(map[string]rpc.Endpoint),
+	}
 	h.stopRegistry = context.AfterFunc(r.ctx, cancel)
 	r.mu.Lock()
 	if r.closed || r.ctx.Err() != nil {
@@ -70,7 +78,13 @@ func (r *Registry) Watch(ctx context.Context, service string, transport rpc.Tran
 func (h *Resolver) Snapshot() Snapshot {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	result := Snapshot{Ready: h.ready && h.ctx.Err() == nil && time.Now().Before(h.validUntil), Revision: h.revision, ClusterID: h.cluster, Resyncs: h.resyncs, InvalidRecords: h.invalid}
+	result := Snapshot{
+		Ready:          h.ready && h.ctx.Err() == nil && time.Now().Before(h.validUntil),
+		Revision:       h.revision,
+		ClusterID:      h.cluster,
+		Resyncs:        h.resyncs,
+		InvalidRecords: h.invalid,
+	}
 	if result.Ready {
 		for _, endpoint := range h.nodes {
 			if endpoint.Transport == h.transport {
@@ -90,7 +104,12 @@ func (h *Resolver) Endpoints() ([]rpc.Endpoint, error) {
 }
 func (h *Resolver) decode(key string, value []byte) (rpc.Endpoint, bool) {
 	var record record
-	if len(value) > 4096 || json.Unmarshal(value, &record) != nil || record.Version != 2 || !validName(record.Endpoint.ID) || key != h.prefix+record.Endpoint.ID || record.Endpoint.Validate() != nil {
+	if len(value) > 4096 ||
+		json.Unmarshal(value, &record) != nil ||
+		record.Version != 2 ||
+		!validName(record.Endpoint.ID) ||
+		key != h.prefix+record.Endpoint.ID ||
+		record.Endpoint.Validate() != nil {
 		return rpc.Endpoint{}, false
 	}
 	return record.Endpoint, true

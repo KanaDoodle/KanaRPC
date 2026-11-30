@@ -75,7 +75,14 @@ func decodeOpen(f wire.Frame) (openRecord, payloadEncoding, error) {
 	}
 	if f.Kind == wire.Open {
 		err := json.Unmarshal(f.Payload, &request)
-		if err != nil || request.Codec != "" || request.Compression != "" || request.AcceptGzip || request.PlainBytes != 0 || len(request.Metadata) > 0 || !json.Valid(request.Request) {
+		invalid := err != nil ||
+			request.Codec != "" ||
+			request.Compression != "" ||
+			request.AcceptGzip ||
+			request.PlainBytes != 0 ||
+			len(request.Metadata) > 0 ||
+			!json.Valid(request.Request)
+		if invalid {
 			return request, encodingJSON, ErrProtocol
 		}
 		return request, encodingJSON, nil
@@ -87,7 +94,15 @@ func decodeOpen(f wire.Frame) (openRecord, payloadEncoding, error) {
 	if n == 0 || n > maxOpenMetadata || uint64(n)+4 > uint64(len(f.Payload)) {
 		return request, encodingProtobuf, ErrProtocol
 	}
-	if err := json.Unmarshal(f.Payload[4:4+n], &request); err != nil || request.Codec != "protobuf" || request.Request != nil || request.Compression != "" || request.AcceptGzip || request.PlainBytes != 0 || len(request.Metadata) > 0 {
+	err := json.Unmarshal(f.Payload[4:4+n], &request)
+	invalid := err != nil ||
+		request.Codec != "protobuf" ||
+		request.Request != nil ||
+		request.Compression != "" ||
+		request.AcceptGzip ||
+		request.PlainBytes != 0 ||
+		len(request.Metadata) > 0
+	if invalid {
 		return request, encodingProtobuf, ErrProtocol
 	}
 	request.Request = f.Payload[4+n:]

@@ -29,7 +29,7 @@ KanaRPC 的核心差异化在于把**并发控制、内存边界、停机收尾*
 - **AIMD 调参**：每满一个采样窗口（默认 16 次）：
   - 若窗口 P90 超过方法 `Target` 或出现过载/不可用错误：`Limit = max(Min, floor(Limit * 0.8))`（乘性降）；
   - 若窗口健康且存在真实并发需求：`Limit = min(Max, Limit + 1)`（加性增）。
-- **固定限额回退（`fixed_fallback`）**：若方法的 `Target` 配置过低（低于业务固有耗时），单纯 AIMD 会把并发一路压到 `Min` 导致容量严重浪费。配置 `FallbackLimit` 与 `FallbackWindows` 后，连续多个成功窗口在 `Min` 处仍无法达标时自动锁定到运维指定的安全固定上限；支持通过 `Server.ResetAdaptive(path)` 人工复位，并用 `generation` 编号隔离旧代次正在执行的请求采样。
+- **固定限额回退（`fixed_fallback`）**：若方法的 `Target` 配置过低（低于业务固有耗时），单纯 AIMD 会把并发一路压到 `Min` 导致容量严重浪费。配置 `FallbackLimit` 与 `FallbackWindows` 后，连续多个成功窗口在 `Min` 处仍无法达标时自动锁定到运维指定的安全固定上限；支持通过 `Server.ResetAdaptive(path)` 人工复位，并用递增的 `generation` 编号隔离复位前正在执行的旧请求采样。
 
 ### 4. 客户端短效压力反馈（`Feedback`）
 

@@ -93,12 +93,33 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if health.Serving {
 			ready = 1
 		}
-		fmt.Fprintf(w, "kanarpc_serving %d\nkanarpc_inflight %d\nkanarpc_queued %d\nkanarpc_executing %d\nkanarpc_rejected_total %d\nkanarpc_lost_terminals_total %d\nkanarpc_incomplete_exchanges_total %d\n", ready, v.InFlight, v.Queued, v.Executing, v.Rejected, v.LostTerminals, v.IncompleteExchanges)
+		fmt.Fprintf(w, "kanarpc_serving %d\n", ready)
+		fmt.Fprintf(w, "kanarpc_inflight %d\n", v.InFlight)
+		fmt.Fprintf(w, "kanarpc_queued %d\n", v.Queued)
+		fmt.Fprintf(w, "kanarpc_executing %d\n", v.Executing)
+		fmt.Fprintf(w, "kanarpc_rejected_total %d\n", v.Rejected)
+		fmt.Fprintf(w, "kanarpc_lost_terminals_total %d\n", v.LostTerminals)
+		fmt.Fprintf(w, "kanarpc_incomplete_exchanges_total %d\n", v.IncompleteExchanges)
+
 		compression := s.CompressionStats()
-		fmt.Fprintf(w, "kanarpc_gzip_prepared_total %d\nkanarpc_body_plain_bytes_total %d\nkanarpc_body_encoded_bytes_total %d\n", compression.GzipPrepared, compression.PlainBytes, compression.EncodedBodyBytes)
+		fmt.Fprintf(w, "kanarpc_gzip_prepared_total %d\n", compression.GzipPrepared)
+		fmt.Fprintf(w, "kanarpc_body_plain_bytes_total %d\n", compression.PlainBytes)
+		fmt.Fprintf(w, "kanarpc_body_encoded_bytes_total %d\n", compression.EncodedBodyBytes)
+
 		mem := s.MemoryStats()
-		for name, b := range map[string]ByteStats{"encoding": mem.Encoding, "receive": mem.Receive, "send": mem.Send, "control_receive": mem.ControlReceive, "control_send": mem.ControlSend} {
-			fmt.Fprintf(w, "kanarpc_budget_used_bytes{class=%q} %d\nkanarpc_budget_rejected_total{class=%q} %d\n", name, b.Used, name, b.Rejected)
+		budgets := []struct {
+			name  string
+			stats ByteStats
+		}{
+			{"encoding", mem.Encoding},
+			{"receive", mem.Receive},
+			{"send", mem.Send},
+			{"control_receive", mem.ControlReceive},
+			{"control_send", mem.ControlSend},
+		}
+		for _, item := range budgets {
+			fmt.Fprintf(w, "kanarpc_budget_used_bytes{class=%q} %d\n", item.name, item.stats.Used)
+			fmt.Fprintf(w, "kanarpc_budget_rejected_total{class=%q} %d\n", item.name, item.stats.Rejected)
 		}
 		fmt.Fprintf(w, "kanarpc_rate_rejected_total %d\n", s.cfg.RateLimiter.Stats().Rejected)
 	}
