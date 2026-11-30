@@ -75,8 +75,15 @@ def main():
             result["test_exit_code"] = test_result.returncode
             rows = [json.loads(line) for line in (output / "test.jsonl").read_text().splitlines()]
             result["checks"] = {key: sum(row.get("Action") == key and bool(row.get("Test")) for row in rows) for key in ["pass", "skip", "fail"]}
+            failed = [f"{row.get('Package')}:{row.get('Test')}" for row in rows if row.get("Action") == "fail" and row.get("Test")]
+            skipped = [f"{row.get('Package')}:{row.get('Test')}" for row in rows if row.get("Action") == "skip" and row.get("Test")]
+            if failed:
+                result["failed_tests"] = failed
+            if skipped:
+                result["skipped_tests"] = skipped
             if test_result.returncode or result["checks"]["fail"] or result["checks"]["skip"]:
-                raise RuntimeError("Go checks failed or required real-etcd tests skipped")
+                stderr_text = (output / "test.stderr").read_text(errors="replace").strip()
+                raise RuntimeError(f"Go checks failed (exit={test_result.returncode}, failed={failed}, skipped={skipped}) {stderr_text[:400]}")
             result["status"] = "PASS"
         except BaseException as error:
             result["status"] = "FAIL"
